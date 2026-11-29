@@ -148,11 +148,12 @@ class MainActivity : AppCompatActivity() {
 
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
-                    contentResolver.openOutputStream(uri)?.use { stream ->
-                        ExcelExporter.write(lastResults, stream, selectedProfile())
-                    }
+                    val stream = contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Tidak bisa membuka file tujuan")
+                    stream.use { ExcelExporter.write(lastResults, it, selectedProfile()) }
                     withContext(Dispatchers.Main) { toast("File XLSX tersimpan") }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    // Throwable sengaja dipakai agar NoClassDefFoundError tidak menutup aplikasi.
                     Log.e(TAG, "Export gagal", e)
                     withContext(Dispatchers.Main) {
                         toast("Gagal export: ${e.message}")

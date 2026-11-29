@@ -104,12 +104,13 @@ object ExcelExporter {
                             setCell(row, 2, item.url)
                         }
                 }
-                bahanHeaders.indices.forEach { sheetBahan.autoSizeColumn(it) }
+                setWidths(sheetBahan, bahanHeaders)
                 sheetBahan.createFreezePane(0, 1)
             }
 
-            headers.indices.forEach { sheet.autoSizeColumn(it) }
-            detailHeaders.indices.forEach { detail.autoSizeColumn(it) }
+            // Jangan pakai autoSizeColumn(): POI membutuhkan java.awt yang tidak ada di Android.
+            setWidths(sheet, headers)
+            setWidths(detail, detailHeaders)
             sheet.createFreezePane(0, 1)
             detail.createFreezePane(0, 1)
 
@@ -128,6 +129,14 @@ object ExcelExporter {
 
     private fun setCell(row: Row, column: Int, value: String) {
         row.createCell(column).setCellValue(value.take(MAX_CELL))
+    }
+
+    /** Lebar kolom statis: aman di Android, tidak memakai java.awt. */
+    private fun setWidths(sheet: Sheet, headers: List<String>) {
+        headers.forEachIndexed { i, header ->
+            val chars = header.length.coerceIn(12, 60)
+            sheet.setColumnWidth(i, chars * 256)
+        }
     }
 
     private fun labelOf(key: String): String = when (key) {
