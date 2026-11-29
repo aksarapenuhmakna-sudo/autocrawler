@@ -1,9 +1,10 @@
 package com.data.autocrawler.data
 
-import org.jsoup.Jsoup
+import com.data.autocrawler.util.cleanHtml
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.jsoup.Jsoup
 
 object RecipeParser {
 
@@ -28,7 +29,7 @@ object RecipeParser {
             ?: return null
 
         return Resep(
-            judul = title,
+            judul = title.cleanHtml(),
             kategori = "",
             bahan = "",
             langkah = "",
@@ -59,34 +60,41 @@ object RecipeParser {
 
             val ingredients = node.optJSONArray("recipeIngredient")?.let { arr ->
                 (0 until arr.length()).mapNotNull { idx ->
-                    arr.optString(idx).takeIf { it.isNotBlank() }
+                    arr.optString(idx).takeIf { it.isNotBlank() }?.cleanHtml()
                 }
             }.orEmpty()
 
-            val steps = when (val instructions = node.opt("recipeInstructions")) {
-                is JSONArray -> (0 until instructions.length()).mapNotNull { idx ->
-                    val obj = instructions.optJSONObject(idx)
-                    when {
-                        obj != null -> obj.optString("text").takeIf { it.isNotBlank() }
-                        else -> instructions.optString(idx).takeIf { it.isNotBlank() }
-                    }
-                }
-                is String -> listOf(instructions).filter { it.isNotBlank() }
-                else -> emptyList()
-            }
+            val steps = parseInstructions(node.opt("recipeInstructions"))
 
             result = Resep(
-                judul = node.optString("name"),
-                kategori = node.optString("recipeCategory"),
+                judul = node.optString("name").cleanHtml(),
+                kategori = node.optString("recipeCategory").cleanHtml(),
                 bahan = ingredients.joinToString("; "),
                 langkah = steps.joinToString(" | "),
-                waktu = node.optString("totalTime"),
-                porsi = node.optString("recipeYield"),
+                waktu = node.optString("totalTime").cleanHtml(),
+                porsi = node.optString("recipeYield").cleanHtml(),
                 sumber = node.optString("url").ifBlank { node.optString("@id") }
             )
         }
         result
     } catch (_: JSONException) {
         null
+    }
+
+    private fun parseInstructions(instructions: Any?): List<String> = when (instructions) {
+        is JSONArray -> (0 until instructions.length()).flatMap { idx ->
+            val item = instructions.opt(idx)
+            when (item) {
+                is JSONObject -> {
+                    val text = item.optString("text").takeIf { it.isNotBlank() }
+                    if (text != null) listOf(text.cleanHtml())
+                    else parseInstructions(item.opt("itemListElement"))
+                }
+                is String -> if (item.isNotBlank()) listOf(item.cleanHtml()) else emptyList()
+                else -> emptyList()
+            }
+        }
+        is String -> if (instructions.isNotBlank()) listOf(instructions.cleanHtml()) else emptyList()
+        else -> emptyList()
     }
 }

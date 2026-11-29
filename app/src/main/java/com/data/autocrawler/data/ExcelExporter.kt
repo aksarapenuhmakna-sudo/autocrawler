@@ -14,7 +14,7 @@ object ExcelExporter {
 
     fun write(items: List<Resep>, out: OutputStream) {
         XSSFWorkbook().use { wb ->
-            val boldFont: Font = wb.createFont().apply { isBold = true }
+            val boldFont: Font = wb.createFont().apply { bold = true }
             val headerStyle: CellStyle = wb.createCellStyle().apply { setFont(boldFont) }
             val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
 

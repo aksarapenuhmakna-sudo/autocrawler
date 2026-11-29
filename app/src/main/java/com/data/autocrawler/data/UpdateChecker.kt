@@ -1,6 +1,9 @@
 package com.data.autocrawler.data
 
 import com.data.autocrawler.BuildConfig
+import com.data.autocrawler.util.VersionUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,21 +17,24 @@ object UpdateChecker {
 
     private const val API_URL = "https://api.github.com/repos/%s/releases/latest"
 
-    fun check(): UpdateInfo? {
+    suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
         val repo = BuildConfig.UPDATE_REPO
-        if (repo.isBlank() || repo.startsWith("ISI_")) return null
+        if (repo.isBlank() || repo.startsWith("ISI_")) return@withContext null
 
-        val root = JSONObject(ApiClient.fetch(API_URL.format(repo)))
+        val jsonBody = ApiClient.fetch(API_URL.format(repo))
+        if (jsonBody.isBlank()) return@withContext null
+
+        val root = JSONObject(jsonBody)
 
         val tag = root.optString("tag_name")
-        val remoteCode = tag.removePrefix("v").substringBefore("-").toIntOrNull()
-            ?: return null
-        if (remoteCode <= BuildConfig.VERSION_CODE) return null
+        if (!VersionUtil.isUpdateAvailable(tag, BuildConfig.VERSION_CODE)) return@withContext null
 
-        val assets = root.optJSONArray("assets") ?: return null
-        val apkUrl = findApkUrl(assets) ?: return null
+        val assets = root.optJSONArray("assets") ?: return@withContext null
+        val apkUrl = findApkUrl(assets) ?: return@withContext null
 
-        return UpdateInfo(
+        val remoteCode = VersionUtil.parseVersionCode(tag) ?: BuildConfig.VERSION_CODE
+
+        UpdateInfo(
             versionCode = remoteCode,
             versionLabel = tag.ifBlank { "v$remoteCode" },
             apkUrl = apkUrl,

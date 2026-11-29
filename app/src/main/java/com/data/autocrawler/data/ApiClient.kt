@@ -2,11 +2,14 @@ package com.data.autocrawler.data
 
 import android.net.Uri
 import com.data.autocrawler.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.jsoup.Jsoup
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -15,16 +18,17 @@ object ApiClient {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
         .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     /**
      * Selama kredensial belum diisi, pakai fallback DuckDuckGo (prototyping).
      * Untuk produksi, isi SEARCH_API_KEY + SEARCH_ENGINE_ID di build.gradle.kts.
      */
-    fun search(keyword: String, limit: Int): List<String> {
+    suspend fun search(keyword: String, limit: Int): List<String> = withContext(Dispatchers.IO) {
         val useGoogle = !BuildConfig.SEARCH_API_KEY.startsWith("ISI_") &&
                 !BuildConfig.SEARCH_ENGINE_ID.startsWith("ISI_")
-        return if (useGoogle) searchGoogle(keyword, limit) else searchDuckDuckGo(keyword, limit)
+        if (useGoogle) searchGoogle(keyword, limit) else searchDuckDuckGo(keyword, limit)
     }
 
     private fun searchGoogle(keyword: String, limit: Int): List<String> {
@@ -55,10 +59,12 @@ object ApiClient {
         }.distinct().take(limit)
     }
 
-    fun fetch(url: String): String = get(url)
+    suspend fun fetch(url: String): String = withContext(Dispatchers.IO) {
+        get(url)
+    }
 
     /** Unduh file biner (dipakai oleh fitur auto-update). */
-    fun download(url: String, destination: java.io.File) {
+    suspend fun download(url: String, destination: File) = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "AutoCrawler/1.1 (Android; +https://example.local)")
@@ -66,9 +72,9 @@ object ApiClient {
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("HTTP ${response.code} saat mengunduh $url")
+                throw NetworkException("HTTP ${response.code} saat mengunduh $url")
             }
-            val body = response.body ?: error("Response body kosong")
+            val body = response.body ?: throw NetworkException("Response body kosong")
             body.byteStream().use { input ->
                 destination.outputStream().use { output -> input.copyTo(output) }
             }
@@ -83,9 +89,11 @@ object ApiClient {
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("HTTP ${response.code} ${response.message} untuk $url")
+                throw NetworkException("HTTP ${response.code} ${response.message} untuk $url")
             }
             return response.body?.string().orEmpty()
         }
     }
 }
+
+class NetworkException(message: String, cause: Throwable? = null) : Exception(message, cause)

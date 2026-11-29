@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -10,11 +12,12 @@ android {
 
     defaultConfig {
         applicationId = "com.data.autocrawler"
-        minSdk = 24
+        // POI 5.x memakai MethodHandle.invoke → minimal API 26 (Android 8).
+        minSdk = 26
         targetSdk = 35
         // Versi dibaca dari app/version.properties agar bisa di-bump otomatis
         // oleh publish.ps1 sebelum push ke GitHub.
-        val versionProps = java.util.Properties().apply {
+        val versionProps = Properties().apply {
             file("version.properties").inputStream().use { load(it) }
         }
         versionCode = versionProps.getProperty("VERSION_CODE").toInt()
