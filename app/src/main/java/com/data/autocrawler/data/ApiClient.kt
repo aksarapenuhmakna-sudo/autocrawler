@@ -1,6 +1,7 @@
 package com.data.autocrawler.data
 
 import android.net.Uri
+import android.util.Base64
 import com.data.autocrawler.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,13 +23,27 @@ object ApiClient {
         .build()
 
     /**
-     * Selama kredensial belum diisi, pakai fallback DuckDuckGo (prototyping).
-     * Untuk produksi, isi SEARCH_API_KEY + SEARCH_ENGINE_ID di build.gradle.kts.
+     * Urutan pencarian:
+     * 1. Google Custom Search (kalau kredensial terisi & project masih berhak).
+     * 2. Bing HTML (tanpa API key) — fallback utama.
+     * 3. DuckDuckGo HTML — fallback terakhir.
+     *
+     * Custom Search JSON API sudah ditutup untuk pelanggan baru sejak 2023,
+     * jadi 403/400 dari Google otomatis tidak membuat aplikasi gagal.
      */
     suspend fun search(keyword: String, limit: Int): List<String> = withContext(Dispatchers.IO) {
         val useGoogle = !BuildConfig.SEARCH_API_KEY.startsWith("ISI_") &&
                 !BuildConfig.SEARCH_ENGINE_ID.startsWith("ISI_")
-        if (useGoogle) searchGoogle(keyword, limit) else searchDuckDuckGo(keyword, limit)
+
+        if (useGoogle) {
+            try {
+                val results = searchGoogle(keyword, limit)
+                if (results.isNotEmpty()) return@withContext results
+            } catch (_: Exception) {
+                // Lanjut ke fallback tanpa menggagalkan seluruh proses crawl.
+            }
+        }
+        searchFallback(keyword, limit)
     }
 
     private fun searchGoogle(keyword: String, limit: Int): List<String> {
@@ -44,7 +59,40 @@ object ApiClient {
 
         return (0 until items.length()).mapNotNull { i ->
             items.optJSONObject(i)?.optString("link")?.takeIf { it.startsWith("http") }
-        }.distinct()
+        }.distinct().take(limit)
+    }
+
+    private fun searchFallback(keyword: String, limit: Int): List<String> {
+        val bing = searchBing(keyword, limit)
+        if (bing.isNotEmpty()) return bing
+        return searchDuckDuckGo(keyword, limit)
+    }
+
+    private fun searchBing(keyword: String, limit: Int): List<String> {
+        val q = URLEncoder.encode(keyword, "UTF-8")
+        val html = get("https://www.bing.com/search?q=$q&count=$limit")
+        val doc = Jsoup.parse(html)
+
+        return doc.select("li.b_algo h2 a").mapNotNull { a ->
+            decodeBingUrl(a.attr("abs:href"))
+        }.distinct().take(limit)
+    }
+
+    /** Bing membungkus URL hasil dengan base64 pada parameter "u" (prefiks "a1"). */
+    private fun decodeBingUrl(href: String): String? {
+        if (href.startsWith("http") && !href.contains("bing.com/ck/a")) return href
+
+        val raw = Uri.parse(href).getQueryParameter("u") ?: return null
+        val payload = if (raw.startsWith("a1")) raw.substring(2) else raw
+        var base64 = payload.replace('-', '+').replace('_', '/')
+        while (base64.length % 4 != 0) base64 += "="
+
+        return try {
+            String(Base64.decode(base64, Base64.DEFAULT), Charsets.UTF_8)
+                .takeIf { it.startsWith("http") }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
 
     private fun searchDuckDuckGo(keyword: String, limit: Int): List<String> {
@@ -84,14 +132,21 @@ object ApiClient {
     private fun get(url: String): String {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "AutoCrawler/1.0 (Android; +https://example.local)")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+            )
             .build()
 
         client.newCall(request).execute().use { response ->
+            val bodyText = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw NetworkException("HTTP ${response.code} ${response.message} untuk $url")
+                // Sertakan potongan body supaya error Google (API key/CX/kuota) mudah didiagnosis.
+                val detail = bodyText.take(300).replace(Regex("\\s+"), " ")
+                throw NetworkException("HTTP ${response.code} untuk $url. $detail")
             }
-            return response.body?.string().orEmpty()
+            return bodyText
         }
     }
 }

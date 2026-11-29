@@ -8,7 +8,7 @@ Package: `com.data.autocrawler`
 
 - Input kata kunci (contoh: `resep rendang` atau `toko kopi di Surabaya`), jumlah hasil, dan mode ekstraksi.
 - Pencarian memakai **Google Custom Search JSON API**.
-- **Fallback otomatis** ke endpoint HTML DuckDuckGo jika API key belum diisi (untuk prototyping).
+- **Fallback otomatis** ke Bing HTML, lalu DuckDuckGo, jika Google Custom Search menolak (403/400) atau kredensial belum diisi. Ini penting karena Custom Search JSON API sudah ditutup untuk pelanggan baru sejak 2023.
 - Ekstrak JSON-LD `schema.org` apa saja:
   - Resep → `Recipe` (Bahan, Langkah, Waktu, Porsi).
   - Tempat usaha → `LocalBusiness` / `CafeOrCoffeeShop` / `Restaurant` / `Store` (Alamat, Telepon, Jam, Rating, Harga, Koordinat).
@@ -39,7 +39,7 @@ SEARCH_ENGINE_ID=xxxx:yyyy
      `EE:77:47:0B:D1:55:2C:B3:FD:60:91:DD:B6:F1:6F:EB:C9:BF:EE:A7`
    - Untuk build GitHub, daftarkan juga dua Repository Secrets: `SEARCH_API_KEY` dan `SEARCH_ENGINE_ID`. Workflow akan menulis keduanya ke `local.properties` saat build.
 
-4. Jalankan ke emulator/HP. Jika kredensial kosong, aplikasi memakai fallback DuckDuckGo (tidak resmi; bisa berubah kapan saja).
+4. Jalankan ke emulator/HP. Jika Google menolak atau kredensial kosong, aplikasi otomatis memakai fallback Bing/DuckDuckGo (tidak resmi; bisa berubah kapan saja).
 
 ### Menyesuaikan CSE untuk query non-resep
 
