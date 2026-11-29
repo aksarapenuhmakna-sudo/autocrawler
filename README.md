@@ -55,41 +55,51 @@ app/src/main/java/com/data/autocrawler/
 - `.xlsx` dipilih daripada `.xls` karena batas baris `.xls` hanya 65.536.
 - Proyek ini untuk data publik. Cek `robots.txt`/ToS situs sebelum memakai hasilnya secara komersial.
 
-## GitHub build + auto-update
+## GitHub build + auto-update (satu klik dari Android Studio)
 
-Repositori default yang dipakai fitur update: `aksarapenuhmakna-sudo/autocrawler`.
-Kalau nama repo Anda berbeda, ubah di `app/build.gradle.kts`:
+Repositori default: `aksarapenuhmakna-sudo/autocrawler`. Kalau nama repo berbeda, ubah `UPDATE_REPO` di `app/build.gradle.kts`.
 
-```kotlin
-buildConfigField("String", "UPDATE_REPO", "\"USER/NAMA_REPO\"")
-```
+### Setup sekali
 
-### Menyiapkan repo
+1. Buat repo kosong bernama `autocrawler` di GitHub.
+2. Di Android Studio: **File → Settings → Version Control → Git** → pastikan path `git.exe` benar → **Test**.
+3. Login GitHub pertama kali lewat Git Credential Manager (browser akan muncul saat push pertama).
+4. Tambah External Tool:
+   **File → Settings → Tools → External Tools → +**
+   - **Name:** `Publish Update to GitHub`
+   - **Program:** `powershell.exe`
+   - **Arguments:** `-ExecutionPolicy Bypass -File "$ProjectFileDir$\publish.ps1"`
+   - **Working directory:** `$ProjectFileDir$`
+5. Push awal (cukup sekali):
+   ```bash
+   cd autocrawler
+   git push -u origin main
+   ```
 
-```bash
-cd autocrawler
-git remote add origin https://github.com/aksarapenuhmakna-sudo/autocrawler.git
-git push -u origin main
-```
+### Cara rilis setiap kali ada perubahan
 
-### Build otomatis
+1. Klik **Tools → External Tools → Publish Update to GitHub**.
+2. `publish.ps1` otomatis:
+   - menaikkan `VERSION_CODE` (2 → 3) dan `VERSION_NAME` (1.1 → 1.2) di `app/version.properties`,
+   - `git add` + `git commit` + `git push origin main`.
+3. GitHub Actions otomatis:
+   - build APK debug,
+   - baca versi dari `version.properties`,
+   - bandingkan dengan Release terakhir,
+   - kalau lebih baru → buat **GitHub Release** berisi `app-debug.apk`.
+4. Aplikasi di HP saat dibuka mendeteksi versi baru → dialog **“Versi terbaru tersedia”** → unduh & pasang.
 
-`.github/workflows/build.yml` akan:
+**Tidak perlu lagi membuat tag manual.**
 
-- Build APK setiap `push` ke `main` → tersimpan sebagai **Artifact** Actions.
-- Saat ada tag `v2`, `v3`, … → APK dipublikasikan sebagai **GitHub Release**.
+### Versi & tanda tangan
 
-Contoh rilis baru:
-
-```bash
-git tag v3
-git push origin v3
-```
-
-Angka pada tag (`v3`) harus sama dengan `versionCode` di `build.gradle.kts`. Aplikasi membandingkan angka ini dengan `BuildConfig.VERSION_CODE`; kalau lebih baru, muncul dialog **“Versi terbaru tersedia”** dan APK langsung diunduh serta dipasang.
+- Versi disimpan di `app/version.properties` dan dibaca oleh `build.gradle.kts`.
+- `app/debug.keystore` dipakai bersama Android Studio **dan** GitHub Actions supaya APK baru bisa menimpa APK lama.
+- ⚠️ **Uninstall APK lama di HP sekali** setelah perubahan ini, karena kunci debugnya sekarang memakai keystore repo.
 
 ### Catatan auto-update
 
-- Perlu izin **Install unknown apps**; aplikasi akan mengarahkan ke Pengaturan bila belum diizinkan.
-- Pemeriksaan update memakai GitHub Releases API tanpa token (batas 60 request/jam per IP) — cukup untuk pemakaian normal.
-- Sync dan run di Android Studio tetap bisa dilakukan seperti biasa; GitHub hanya dipakai untuk build rilis dan distribusi APK.
+- Push biasa tanpa tombol Publish tetap build, tapi tidak membuat Release karena versinya sama.
+- Perlu izin **Install unknown apps**; aplikasi akan mengarahkan ke Pengaturan bila belum aktif.
+- Cek update memakai GitHub Releases API tanpa token (batas 60 request/jam per IP) — cukup untuk pemakaian normal.
+- Build di Android Studio tetap bisa seperti biasa; GitHub hanya dipakai untuk rilis & distribusi APK.

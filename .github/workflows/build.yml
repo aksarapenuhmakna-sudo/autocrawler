@@ -1,9 +1,8 @@
-name: Build APK
+name: Build & Release
 
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
   workflow_dispatch:
 
 permissions:
@@ -26,14 +25,31 @@ jobs:
       - name: Siapkan Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install platform & build-tools
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install SDK 35 + build-tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Pastikan gradlew bisa dieksekusi
-        run: chmod +x ./gradlew
+      - name: Baca versi aplikasi
+        id: version
+        run: |
+          CODE=$(grep -E '^VERSION_CODE=' app/version.properties | cut -d= -f2 | tr -d '\r')
+          NAME=$(grep -E '^VERSION_NAME=' app/version.properties | cut -d= -f2 | tr -d '\r')
+          echo "code=$CODE" >> $GITHUB_OUTPUT
+          echo "name=$NAME" >> $GITHUB_OUTPUT
+
+      - name: Cek rilis terakhir
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST=$(gh release view --json tagName -q .tagName 2>/dev/null || echo "v0")
+          NUM=$(echo "$LATEST" | sed 's/^v//' | cut -d- -f1 | tr -d '\r')
+          if [ -z "$NUM" ]; then NUM=0; fi
+          echo "num=$NUM" >> $GITHUB_OUTPUT
 
       - name: Build APK debug
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Simpan artifact APK
         uses: actions/upload-artifact@v4
@@ -42,9 +58,14 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Publikasikan ke GitHub Release (saat tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: app/build/outputs/apk/debug/app-debug.apk
-          generate_release_notes: true
+      - name: Publikasikan Release bila versi lebih baru
+        if: fromJSON(steps.version.outputs.code) > fromJSON(steps.latest.outputs.num)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CODE="${{ steps.version.outputs.code }}"
+          NAME="${{ steps.version.outputs.name }}"
+          gh release create "v$CODE" \
+            app/build/outputs/apk/debug/app-debug.apk \
+            --title "v$CODE ($NAME)" \
+            --generate-notes

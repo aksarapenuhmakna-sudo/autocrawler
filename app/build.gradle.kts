@@ -12,8 +12,13 @@ android {
         applicationId = "com.data.autocrawler"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        // Versi dibaca dari app/version.properties agar bisa di-bump otomatis
+        // oleh publish.ps1 sebelum push ke GitHub.
+        val versionProps = java.util.Properties().apply {
+            file("version.properties").inputStream().use { load(it) }
+        }
+        versionCode = versionProps.getProperty("VERSION_CODE").toInt()
+        versionName = versionProps.getProperty("VERSION_NAME")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -26,7 +31,21 @@ android {
         buildConfigField("String", "UPDATE_REPO", "\"aksarapenuhmakna-sudo/autocrawler\"")
     }
 
+    // Kunci debug yang sama dipakai lokal (Android Studio) dan GitHub Actions,
+    // supaya APK baru bisa menimpa APK lama tanpa uninstall.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
