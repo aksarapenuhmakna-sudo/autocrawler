@@ -25,10 +25,20 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // Ganti dengan kredensial Anda. Selama masih "ISI_...", ApiClient
-        // otomatis memakai fallback DuckDuckGo untuk prototyping.
-        buildConfigField("String", "SEARCH_API_KEY", "\"ISI_API_KEY_ANDA\"")
-        buildConfigField("String", "SEARCH_ENGINE_ID", "\"ISI_CX_ANDA\"")
+        // Kredensial dibaca dari local.properties (gitignored) agar tidak bocor ke GitHub.
+        // Selama masih "ISI_...", ApiClient otomatis memakai fallback DuckDuckGo.
+        val searchProps = Properties().apply {
+            val f = rootProject.file("local.properties")
+            if (f.exists()) f.inputStream().use { load(it) }
+        }
+        buildConfigField(
+            "String", "SEARCH_API_KEY",
+            "\"${searchProps.getProperty("SEARCH_API_KEY", "ISI_API_KEY_ANDA")}\""
+        )
+        buildConfigField(
+            "String", "SEARCH_ENGINE_ID",
+            "\"${searchProps.getProperty("SEARCH_ENGINE_ID", "ISI_CX_ANDA")}\""
+        )
 
         // Repo GitHub tempat APK release di-publish. Sesuaikan kalau nama repo berbeda.
         buildConfigField("String", "UPDATE_REPO", "\"aksarapenuhmakna-sudo/autocrawler\"")

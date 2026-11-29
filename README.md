@@ -19,18 +19,20 @@ Package: `com.data.autocrawler`
 
 1. Buka folder `autocrawler` dengan **Android Studio** (butuh JDK 17, bukan Java 8).
 2. Biarkan Gradle sync (atau jalankan `gradlew.bat` / `./gradlew`). `gradle-wrapper.jar` sudah disertakan.
-3. Isi kredensial di `app/build.gradle.kts`:
+3. Isi kredensial di file **`local.properties`** (file ini sudah ada dan **tidak ikut ke GitHub**):
 
-```kotlin
-buildConfigField("String", "SEARCH_API_KEY", "\"API_KEY_ANDA\"")
-buildConfigField("String", "SEARCH_ENGINE_ID", "\"CX_ANDA\"")
+```properties
+SEARCH_API_KEY=AIza...
+SEARCH_ENGINE_ID=xxxx:yyyy
 ```
 
-   - Buat Custom Search Engine di https://programmablesearchengine.google.com/
-   - Aktifkan **Custom Search API** di Google Cloud Console.
-   - **Batasi API key** dengan package name `com.data.autocrawler` + SHA-1 debug/release agar tidak disalahgunakan.
+   - **API key**: Google Cloud Console → aktifkan **Custom Search API** → **Credentials → Create API key**.
+   - **CX**: https://programmablesearchengine.google.com/ → buat search engine (centang *Search the entire web*) → salin **Search engine ID**.
+   - **Batasi API key** dengan package `com.data.autocrawler` + SHA-1:
+     `EE:77:47:0B:D1:55:2C:B3:FD:60:91:DD:B6:F1:6F:EB:C9:BF:EE:A7`
+   - Untuk build GitHub, daftarkan juga dua Repository Secrets: `SEARCH_API_KEY` dan `SEARCH_ENGINE_ID`. Workflow akan menulis keduanya ke `local.properties` saat build.
 
-4. Jalankan ke emulator/HP. Jika kredensial masih berisi `ISI_API_KEY_ANDA`, aplikasi memakai fallback DuckDuckGo (tidak resmi; bisa berubah kapan saja).
+4. Jalankan ke emulator/HP. Jika kredensial kosong, aplikasi memakai fallback DuckDuckGo (tidak resmi; bisa berubah kapan saja).
 
 ## Struktur utama
 
