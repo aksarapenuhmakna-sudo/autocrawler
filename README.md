@@ -1,19 +1,26 @@
 # AutoCrawler (Android)
 
-Aplikasi Android untuk mencari resep dari **hasil pencarian umum**, mengekstrak data terstruktur, lalu mengekspornya ke file `.xlsx`.
+Aplikasi Android untuk mencari data dari **hasil pencarian umum**, mengekstrak data terstruktur, lalu mengekspornya ke file `.xlsx`. Tidak terbatas pada resep: tersedia mode Otomatis, Resep, Tempat Usaha, Artikel, Produk, dan Umum.
 
 Package: `com.data.autocrawler`
 
 ## Fitur
 
-- Input kata kunci / subject (contoh: `resep rendang`) dan jumlah hasil (1–20).
+- Input kata kunci (contoh: `resep rendang` atau `toko kopi di Surabaya`), jumlah hasil, dan mode ekstraksi.
 - Pencarian memakai **Google Custom Search JSON API**.
 - **Fallback otomatis** ke endpoint HTML DuckDuckGo jika API key belum diisi (untuk prototyping).
-- Ekstrak `schema.org/Recipe` dari **JSON-LD**; fallback ke meta tag bila tidak ada.
+- Ekstrak JSON-LD `schema.org` apa saja:
+  - Resep → `Recipe` (Bahan, Langkah, Waktu, Porsi).
+  - Tempat usaha → `LocalBusiness` / `CafeOrCoffeeShop` / `Restaurant` / `Store` (Alamat, Telepon, Jam, Rating, Harga, Koordinat).
+  - Artikel → `Article` / `NewsArticle` / `BlogPosting` (Penulis, Tanggal).
+  - Produk → `Product` (Merek, Harga, SKU).
+  - `ItemList` → dipecah jadi satu baris per entri (misalnya artikel “10 coffee shop di Surabaya”).
+  - Fallback meta tag + heuristik alamat/telepon bila tidak ada JSON-LD.
 - Simpan hasil ke **Room** agar tidak perlu crawl ulang.
-- Export `.xlsx` dengan dua sheet:
-  - `Resep` — satu baris per resep.
-  - `Bahan` — satu baris per bahan.
+- Export `.xlsx` dengan sheet:
+  - `Data` — satu baris per hasil + kolom dinamis + `Detail JSON`.
+  - `Detail` — satu baris per field.
+  - `Bahan` — khusus mode Resep, satu baris per bahan.
 
 ## Cara menjalankan
 
@@ -34,26 +41,32 @@ SEARCH_ENGINE_ID=xxxx:yyyy
 
 4. Jalankan ke emulator/HP. Jika kredensial kosong, aplikasi memakai fallback DuckDuckGo (tidak resmi; bisa berubah kapan saja).
 
+### Menyesuaikan CSE untuk query non-resep
+
+Untuk query seperti `toko kopi di Surabaya`, hapus entri lama di **Sites to search** (misalnya `www.google.com/*` atau domain resep). Aktifkan **Search the entire web** bila tersedia, atau tambahkan domain artikel/direktori lokal, misalnya `kompas.com`, `detik.com`, `suara.com`, `tribunnews.com`, `tripadvisor.com`.
+
+> CSE mencari **halaman web**, bukan database Google Maps. Untuk data tempat yang paling lengkap (alamat, jam, rating, koordinat), Google Places API lebih akurat, tetapi memerlukan kredensial dan pengaturan billing terpisah.
+
 ## Struktur utama
 
 ```
 app/src/main/java/com/data/autocrawler/
 ├── AutoCrawlerApp.kt        # MultiDex application
-├── MainActivity.kt          # UI + orkestrasi coroutine
+├── MainActivity.kt          # UI + orkestrasi coroutine + pilihan mode
 └── data/
-    ├── Resep.kt             # Entity Room / model
-    ├── ResepDao.kt
+    ├── CrawledItem.kt       # Entity Room / model generik
+    ├── ItemDao.kt
     ├── AppDatabase.kt
     ├── ApiClient.kt         # Google CSE / DuckDuckGo + fetch halaman
-    ├── RecipeParser.kt      # Jsoup + JSON-LD parser
-    └── ExcelExporter.kt     # Apache POI → XSSFWorkbook
+    ├── DataParser.kt        # Jsoup + JSON-LD parser generik + ItemList
+    └── ExcelExporter.kt     # Apache POI → XSSFWorkbook (kolom dinamis)
 ```
 
 ## Catatan penting
 
 - Jangan scrape halaman hasil Google/Bing secara langsung (captcha + ToS).
 - Beri jeda antar-request; kode sudah membersihkan `delay(1200)` per URL.
-- Banyak situs resep menyisipkan JSON-LD `Recipe` — ini sumber paling mudah diparse.
+- Banyak situs menyisipkan JSON-LD `schema.org` — ini sumber paling mudah diparse. Kualitas data tempat bergantung pada situs yang terindeks CSE.
 - `.xlsx` dipilih daripada `.xls` karena batas baris `.xls` hanya 65.536.
 - Proyek ini untuk data publik. Cek `robots.txt`/ToS situs sebelum memakai hasilnya secara komersial.
 

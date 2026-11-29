@@ -1,7 +1,8 @@
 <resources>
     <string name="app_name">AutoCrawler</string>
+    <string name="label_profile">Mode ekstraksi</string>
     <string name="label_keyword">Kata kunci / subject</string>
-    <string name="hint_keyword">Contoh: resep rendang</string>
+    <string name="hint_keyword">Contoh: resep rendang / toko kopi di Surabaya</string>
     <string name="label_limit">Jumlah hasil (1–20)</string>
     <string name="hint_limit">10</string>
     <string name="btn_crawl">Cari &amp; Ekstrak</string>
@@ -9,4 +10,13 @@
     <string name="status_idle">Siap. Masukkan kata kunci.</string>
     <string name="label_results">Hasil tersimpan</string>
     <string name="result_empty">Belum ada data. Jalankan pencarian dulu.</string>
+
+    <string-array name="profile_entries">
+        <item>Otomatis</item>
+        <item>Resep</item>
+        <item>Tempat Usaha</item>
+        <item>Artikel</item>
+        <item>Produk</item>
+        <item>Umum</item>
+    </string-array>
 </resources>

@@ -14,9 +14,10 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.data.autocrawler.data.ApiClient
 import com.data.autocrawler.data.AppDatabase
+import com.data.autocrawler.data.CrawledItem
+import com.data.autocrawler.data.DataParser
 import com.data.autocrawler.data.ExcelExporter
-import com.data.autocrawler.data.RecipeParser
-import com.data.autocrawler.data.Resep
+import com.data.autocrawler.data.Profiles
 import com.data.autocrawler.data.UpdateChecker
 import com.data.autocrawler.databinding.ActivityMainBinding
 import kotlinx.coroutines.Dispatchers
@@ -28,8 +29,8 @@ import java.io.File
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private val dao by lazy { AppDatabase.get(this).resepDao() }
-    private var lastResults: List<Resep> = emptyList()
+    private val dao by lazy { AppDatabase.get(this).itemDao() }
+    private var lastResults: List<CrawledItem> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,13 +48,22 @@ class MainActivity : AppCompatActivity() {
                 binding.textResults.text = if (list.isEmpty()) {
                     getString(R.string.result_empty)
                 } else {
-                    list.joinToString("\n\n") { resep ->
-                        "• ${resep.judul}\n  ${resep.kategori.ifBlank { "-" }} | " +
-                                "${resep.waktu.ifBlank { "-" }} | ${resep.sumber}"
+                    list.joinToString("\n\n") { item ->
+                        "• ${item.title}\n  ${item.type} | " +
+                                "${item.summary.take(100).ifBlank { "-" }} | ${item.url}"
                     }
                 }
             }
         }
+    }
+
+    private fun selectedProfile(): String = when (binding.spinnerProfile.selectedItemPosition) {
+        1 -> Profiles.RESEP
+        2 -> Profiles.TEMPAT
+        3 -> Profiles.ARTIKEL
+        4 -> Profiles.PRODUK
+        5 -> Profiles.UMUM
+        else -> Profiles.AUTO
     }
 
     private fun crawl() {
@@ -64,9 +74,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val limit = binding.editLimit.text.toString().toIntOrNull()?.coerceIn(1, 20) ?: 10
+        val profile = selectedProfile()
+        val unit = if (profile == Profiles.RESEP) "resep" else "item"
 
         binding.btnCrawl.isEnabled = false
-        binding.textStatus.text = "Mencari '$keyword'…"
+        binding.textStatus.text = "Mencari '$keyword' ($profile)…"
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -78,7 +90,7 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                val found = mutableListOf<Resep>()
+                val found = mutableListOf<CrawledItem>()
                 urls.forEachIndexed { index, url ->
                     withContext(Dispatchers.Main) {
                         binding.textStatus.text = "Mengambil ${index + 1}/${urls.size}: $url"
@@ -86,7 +98,7 @@ class MainActivity : AppCompatActivity() {
 
                     try {
                         val html = ApiClient.fetch(url)
-                        RecipeParser.parse(html, url, keyword)?.let { found.add(it) }
+                        found.addAll(DataParser.parse(html, url, keyword, profile))
                     } catch (e: Exception) {
                         Log.w(TAG, "Dilewati: $url", e)
                     }
@@ -98,8 +110,8 @@ class MainActivity : AppCompatActivity() {
 
                 withContext(Dispatchers.Main) {
                     binding.textStatus.text =
-                        "Selesai: ${found.size} resep berhasil diekstrak dari ${urls.size} URL."
-                    toast("Berhasil ${found.size} resep")
+                        "Selesai: ${found.size} $unit berhasil diekstrak dari ${urls.size} URL."
+                    toast("Berhasil ${found.size} $unit")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Crawl gagal", e)
@@ -124,7 +136,7 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            putExtra(Intent.EXTRA_TITLE, "resep_${System.currentTimeMillis()}.xlsx")
+            putExtra(Intent.EXTRA_TITLE, "crawl_${System.currentTimeMillis()}.xlsx")
         }
         exportLauncher.launch(intent)
     }
@@ -137,7 +149,7 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     contentResolver.openOutputStream(uri)?.use { stream ->
-                        ExcelExporter.write(lastResults, stream)
+                        ExcelExporter.write(lastResults, stream, selectedProfile())
                     }
                     withContext(Dispatchers.Main) { toast("File XLSX tersimpan") }
                 } catch (e: Exception) {
