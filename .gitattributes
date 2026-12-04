@@ -1,0 +1,10 @@
+* text=auto
+
+# Wrapper Unix harus tetap LF agar shebang tidak rusak di Linux/CI
+gradlew text eol=lf
+
+# Wrapper Windows pakai CRLF
+gradlew.bat text eol=crlf
+
+*.jar binary
+*.keystore binary

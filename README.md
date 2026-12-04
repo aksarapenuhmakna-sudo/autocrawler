@@ -24,8 +24,13 @@ Package: `com.data.autocrawler`
 
 ## Cara menjalankan
 
-1. Buka folder `autocrawler` dengan **Android Studio** (butuh JDK 17, bukan Java 8).
+1. Buka folder `autocrawler` dengan **Android Studio** (butuh JDK 17+, bukan Java 8).
 2. Biarkan Gradle sync (atau jalankan `gradlew.bat` / `./gradlew`). `gradle-wrapper.jar` sudah disertakan.
+   - `gradlew.bat` memakai **`JAVA_HOME`** bila diisi. Pastikan variabel itu mengarah ke JDK 17/21, misalnya:
+     ```powershell
+     setx JAVA_HOME "C:\Users\<nama>\.jdks\jbr-21.0.11"
+     ```
+   - Kalau `JAVA_HOME` kosong, wrapper memakai `java` dari `PATH`. Jangan biarkan `PATH` menunjuk ke Java 8.
 3. Isi kredensial di file **`local.properties`** (file ini sudah ada dan **tidak ikut ke GitHub**):
 
 ```properties
