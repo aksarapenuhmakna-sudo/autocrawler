@@ -23,7 +23,9 @@ $last = [int]$parts[$parts.Count - 1] + 1
 $parts[$parts.Count - 1] = "$last"
 $name = $parts -join "."
 
-Set-Content -Path $versionFile -Value @("VERSION_CODE=$code", "VERSION_NAME=$name") -Encoding UTF8
+# -Encoding ascii = tanpa BOM; BOM membuat Properties.load Java gagal membaca
+# key pertama (VERSION_CODE jadi null -> build CI gagal).
+Set-Content -Path $versionFile -Value @("VERSION_CODE=$code", "VERSION_NAME=$name") -Encoding ascii
 
 Write-Host "Versi baru: v$code ($name)" -ForegroundColor Cyan
 

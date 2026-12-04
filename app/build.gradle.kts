@@ -1,3 +1,4 @@
+﻿import java.io.StringReader
 import java.util.Properties
 
 plugins {
@@ -12,13 +13,16 @@ android {
 
     defaultConfig {
         applicationId = "com.data.autocrawler"
-        // POI 5.x memakai MethodHandle.invoke → minimal API 26 (Android 8).
+        // POI 5.x memakai MethodHandle.invoke â†’ minimal API 26 (Android 8).
         minSdk = 26
         targetSdk = 35
         // Versi dibaca dari app/version.properties agar bisa di-bump otomatis
         // oleh publish.ps1 sebelum push ke GitHub.
+        // removePrefix("\uFEFF") supaya file yang tersimpan dengan BOM (mis. dari
+        // Set-Content PowerShell lama) tetap terbaca dan VERSION_CODE tidak null.
         val versionProps = Properties().apply {
-            file("version.properties").inputStream().use { load(it) }
+            val raw = file("version.properties").readText().removePrefix("\uFEFF")
+            StringReader(raw).use { load(it) }
         }
         versionCode = versionProps.getProperty("VERSION_CODE").toInt()
         versionName = versionProps.getProperty("VERSION_NAME")
@@ -29,7 +33,9 @@ android {
         // Selama masih "ISI_...", ApiClient otomatis memakai fallback DuckDuckGo.
         val searchProps = Properties().apply {
             val f = rootProject.file("local.properties")
-            if (f.exists()) f.inputStream().use { load(it) }
+            if (f.exists()) {
+                StringReader(f.readText().removePrefix("\uFEFF")).use { load(it) }
+            }
         }
         buildConfigField(
             "String", "SEARCH_API_KEY",
