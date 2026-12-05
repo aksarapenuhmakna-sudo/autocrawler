@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
@@ -31,6 +32,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val dao by lazy { AppDatabase.get(this).itemDao() }
     private var lastResults: List<CrawledItem> = emptyList()
+
+    /** Kata kunci yang hasilnya sedang ditampilkan; null = semua hasil tersimpan. */
+    private var activeKeyword: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,17 +48,55 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             dao.observeAll().collect { list ->
-                lastResults = list
-                binding.textResults.text = if (list.isEmpty()) {
+                // Tampilkan hasil kata kunci terakhir supaya daftar tetap sederhana
+                // dan tidak tercampur hasil pencarian lama.
+                val shown = activeKeyword
+                    ?.let { key -> list.filter { it.keyword.equals(key, ignoreCase = true) } }
+                    ?: list
+                lastResults = shown
+                binding.textResults.text = if (shown.isEmpty()) {
                     getString(R.string.result_empty)
                 } else {
-                    list.joinToString("\n\n") { item ->
-                        "• ${item.title}\n  ${item.type} | " +
-                                "${item.summary.take(100).ifBlank { "-" }} | ${item.url}"
-                    }
+                    shown.mapIndexed { index, item -> formatItem(index + 1, item) }
+                        .joinToString("\n\n")
                 }
             }
         }
+    }
+
+    /** Format ringkas: nomor, nama, telepon, dan alamat — tanpa ringkasan/URL. */
+    private fun formatItem(number: Int, item: CrawledItem): String {
+        val fields = runCatching { JSONObject(item.fieldsJson) }.getOrDefault(JSONObject())
+        val phone = fields.optString("telepon").trim()
+            .ifBlank { fields.optString("telephone").trim() }
+        val address = fields.optString("alamat").trim()
+            .ifBlank { fields.optString("address").trim() }
+
+        if (phone.isBlank() && address.isBlank()) {
+            val summary = item.summary.take(120).ifBlank { item.content.take(120) }
+            return if (summary.isBlank()) {
+                "$number. ${item.title}"
+            } else {
+                "$number. ${item.title}\n   $summary"
+            }
+        }
+
+        val detail = mutableListOf(item.title)
+        if (phone.isNotBlank()) detail.add(phone)
+        if (address.isNotBlank()) detail.add("Alamat: $address")
+        return "$number. ${detail.joinToString(", ")}"
+    }
+
+    /** Skor kelengkapan data; dipakai saat nama toko yang sama muncul beberapa kali. */
+    private fun resultScore(item: CrawledItem): Int {
+        val fields = runCatching { JSONObject(item.fieldsJson) }.getOrDefault(JSONObject())
+        val phone = fields.optString("telepon").trim()
+            .ifBlank { fields.optString("telephone").trim() }
+        val address = fields.optString("alamat").trim()
+            .ifBlank { fields.optString("address").trim() }
+        var score = address.length.coerceAtMost(120)
+        if (phone.isNotBlank()) score += 500
+        return score
     }
 
     private fun selectedProfile(): String = when (binding.spinnerProfile.selectedItemPosition) {
@@ -75,7 +117,14 @@ class MainActivity : AppCompatActivity() {
 
         val limit = binding.editLimit.text.toString().toIntOrNull()?.coerceIn(1, 20) ?: 10
         val profile = selectedProfile()
-        val unit = if (profile == Profiles.RESEP) "resep" else "item"
+        val unit = when (profile) {
+            Profiles.RESEP -> "resep"
+            Profiles.TEMPAT -> "tempat usaha"
+            Profiles.ARTIKEL -> "artikel"
+            Profiles.PRODUK -> "produk"
+            Profiles.UMUM -> "halaman"
+            else -> "item"
+        }
 
         binding.btnCrawl.isEnabled = false
         binding.textStatus.text = "Mencari '$keyword' ($profile)…"
@@ -97,7 +146,9 @@ class MainActivity : AppCompatActivity() {
                         "Mencari '$keyword' ($profile) via ${outcome.source}…"
                 }
 
-                val found = mutableListOf<CrawledItem>()
+                // Satu toko bisa muncul di beberapa artikel; simpan sekali saja.
+                // Kalau nama sama, pilih data yang paling lengkap (alamat panjang/bertelepon).
+                val found = linkedMapOf<String, CrawledItem>()
                 urls.forEachIndexed { index, url ->
                     withContext(Dispatchers.Main) {
                         binding.textStatus.text = "Mengambil ${index + 1}/${urls.size}: $url"
@@ -105,7 +156,15 @@ class MainActivity : AppCompatActivity() {
 
                     try {
                         val html = ApiClient.fetch(url)
-                        found.addAll(DataParser.parse(html, url, keyword, profile))
+                        DataParser.parse(html, url, keyword, profile).forEach { item ->
+                            val key = item.title.lowercase()
+                                .replace(Regex("[^a-z0-9]+"), " ")
+                                .trim()
+                            val existing = found[key]
+                            if (existing == null || resultScore(item) > resultScore(existing)) {
+                                found[key] = item
+                            }
+                        }
                     } catch (e: Exception) {
                         Log.w(TAG, "Dilewati: $url", e)
                     }
@@ -113,18 +172,21 @@ class MainActivity : AppCompatActivity() {
                     delay(1200) // beri jeda agar tidak membebani situs sumber
                 }
 
-                dao.insertAll(found)
+                val results = found.values.toList()
+                activeKeyword = keyword
+                dao.deleteByKeyword(keyword)
+                dao.insertAll(results)
 
                 withContext(Dispatchers.Main) {
                     binding.textStatus.text =
-                        if (found.isEmpty()) {
+                        if (results.isEmpty()) {
                             "Selesai: tidak ada data yang cocok dari ${urls.size} URL " +
                                     "(${outcome.source})."
                         } else {
-                            "Selesai: ${found.size} $unit berhasil diekstrak dari " +
+                            "Selesai: ${results.size} $unit berhasil diekstrak dari " +
                                     "${urls.size} URL (${outcome.source})."
                         }
-                    toast("Berhasil ${found.size} $unit")
+                    toast("Berhasil ${results.size} $unit")
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Crawl gagal", e)

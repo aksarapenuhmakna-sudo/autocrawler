@@ -7,8 +7,10 @@ Package: `com.data.autocrawler`
 ## Fitur
 
 - Input kata kunci (contoh: `resep rendang` atau `toko kopi di Surabaya`), jumlah hasil, dan mode ekstraksi.
-- Pencarian memakai **Google Custom Search JSON API**.
-- **Fallback otomatis** ke **DuckDuckGo HTML**, lalu Bing HTML, jika Google Custom Search menolak (403/400) atau kredensial belum diisi. Ini penting karena Custom Search JSON API sudah ditutup untuk pelanggan baru sejak 2023. Hasil Bing disaring berdasarkan kata kunci karena tanpa cookie Bing sering mengembalikan hasil yang tidak relevan.
+- Pencarian memakai **Tavily Search API** bila `TAVILY_API_KEY` diisi (free tier 1.000 kredit/bulan), lalu **Google Custom Search JSON API**, lalu **DuckDuckGo HTML/Lite**.
+- **Fallback otomatis** ke DuckDuckGo, lalu Bing HTML, jika mesin sebelumnya menolak (403/400/202) atau kredensial belum diisi. DuckDuckGo dicoba lewat dua endpoint (html + lite) karena salah satunya kadang membalas halaman tantangan. Hasil Bing disaring berdasarkan kata kunci karena tanpa cookie Bing sering mengembalikan hasil yang tidak relevan.
+- Untuk artikel daftar (mis. "5 Kedai Kopi Legendaris di Surabaya"), tiap toko dipecah menjadi **satu baris**: nomor, nama, telepon (bila ada), dan alamat. Duplikat antar-artikel digabung dengan memilih data terlengkap, dan toko yang jelas berada di kota lain disaring.
+- Tampilan hasil dibuat ringkas seperti daftar belanja: `1. Nama Toko, +62..., Alamat: ...` (tanpa ringkasan/URL).
 - Ekstrak JSON-LD `schema.org` apa saja:
   - Resep → `Recipe` (Bahan, Langkah, Waktu, Porsi).
   - Tempat usaha → `LocalBusiness` / `CafeOrCoffeeShop` / `Restaurant` / `Store` (Alamat, Telepon, Jam, Rating, Harga, Koordinat).
@@ -36,13 +38,14 @@ Package: `com.data.autocrawler`
 ```properties
 SEARCH_API_KEY=AIza...
 SEARCH_ENGINE_ID=xxxx:yyyy
+TAVILY_API_KEY=tvly-...   # opsional; kalau kosong otomatis pakai DuckDuckGo
 ```
 
    - **API key**: Google Cloud Console → aktifkan **Custom Search API** → **Credentials → Create API key**.
    - **CX**: https://programmablesearchengine.google.com/ → buat search engine (centang *Search the entire web*) → salin **Search engine ID**.
    - **Batasi API key** dengan package `com.data.autocrawler` + SHA-1:
      `EE:77:47:0B:D1:55:2C:B3:FD:60:91:DD:B6:F1:6F:EB:C9:BF:EE:A7`
-   - Untuk build GitHub, daftarkan juga dua Repository Secrets: `SEARCH_API_KEY` dan `SEARCH_ENGINE_ID`. Workflow akan menulis keduanya ke `local.properties` saat build.
+   - Untuk build GitHub, daftarkan juga Repository Secrets: `SEARCH_API_KEY`, `SEARCH_ENGINE_ID`, dan `TAVILY_API_KEY` (opsional). Workflow akan menulis ketiganya ke `local.properties` saat build.
 
 4. Jalankan ke emulator/HP. Jika Google menolak atau kredensial kosong, aplikasi otomatis memakai fallback DuckDuckGo/Bing (tidak resmi; bisa berubah kapan saja).
 

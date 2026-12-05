@@ -4,9 +4,12 @@ import android.net.Uri
 import android.util.Base64
 import com.data.autocrawler.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -27,15 +30,27 @@ object ApiClient {
 
     /**
      * Urutan pencarian:
-     * 1. Google Custom Search (kalau kredensial terisi & project masih berhak).
-     * 2. DuckDuckGo HTML — fallback utama karena hasilnya relevan tanpa API key.
-     * 3. Bing HTML — fallback terakhir, dengan filter relevansi.
+     * 1. Tavily (kalau API key diisi) — hasil bersih dan relevan untuk ekstraksi.
+     * 2. Google Custom Search (kalau kredensial terisi & project masih berhak).
+     * 3. DuckDuckGo HTML/Lite — fallback utama tanpa API key.
+     * 4. Bing HTML — fallback terakhir, dengan filter relevansi.
      *
      * Custom Search JSON API sudah ditutup untuk pelanggan baru sejak 2023,
      * jadi 403/400 dari Google otomatis tidak membuat aplikasi gagal.
      * Bing tanpa cookie sering mengembalikan hasil acak, jadi dipakai paling akhir.
      */
     suspend fun search(keyword: String, limit: Int): SearchOutcome = withContext(Dispatchers.IO) {
+        if (!BuildConfig.TAVILY_API_KEY.startsWith("ISI_") &&
+            BuildConfig.TAVILY_API_KEY.isNotBlank()
+        ) {
+            try {
+                val results = searchTavily(keyword, limit)
+                if (results.isNotEmpty()) return@withContext SearchOutcome(results, "Tavily")
+            } catch (_: Exception) {
+                // Lanjut ke mesin berikutnya kalau kredit habis / key salah.
+            }
+        }
+
         val useGoogle = !BuildConfig.SEARCH_API_KEY.startsWith("ISI_") &&
                 !BuildConfig.SEARCH_ENGINE_ID.startsWith("ISI_")
 
@@ -79,6 +94,31 @@ object ApiClient {
         }.distinct().take(limit)
     }
 
+    /** Tavily Search API: kirim JSON, ambil daftar URL hasil teratas. */
+    private fun searchTavily(keyword: String, limit: Int): List<String> {
+        val payload = JSONObject()
+            .put("query", keyword)
+            .put("max_results", limit.coerceIn(1, 20))
+            .put("search_depth", "basic")
+            .put("topic", "general")
+            .put("country", "indonesia")
+            .put("language", "id")
+            .put("include_answer", false)
+            .put("include_raw_content", false)
+
+        val body = postJson(
+            "https://api.tavily.com/search",
+            payload.toString(),
+            bearer = BuildConfig.TAVILY_API_KEY
+        )
+        val root = JSONObject(body)
+        val items = root.optJSONArray("results") ?: JSONArray()
+
+        return (0 until items.length()).mapNotNull { i ->
+            items.optJSONObject(i)?.optString("url")?.takeIf { it.startsWith("http") }
+        }.distinct().take(limit)
+    }
+
     private fun searchBing(keyword: String, limit: Int): List<String> {
         val q = URLEncoder.encode(keyword, "UTF-8")
         val html = get("https://www.bing.com/search?q=$q&count=$limit&setlang=id&cc=ID")
@@ -115,22 +155,47 @@ object ApiClient {
         }
     }
 
-    private fun searchDuckDuckGo(keyword: String, limit: Int): List<String> {
+    /**
+     * DuckDuckGo punya dua halaman HTML tanpa JavaScript: versi "html" dan
+     * versi "lite". Kadang salah satunya membalas halaman tantangan (HTTP 202),
+     * jadi keduanya dicoba sebelum menyerah.
+     */
+    private suspend fun searchDuckDuckGo(keyword: String, limit: Int): List<String> {
         val q = URLEncoder.encode(keyword, "UTF-8")
-        val html = get("https://html.duckduckgo.com/html/?q=$q")
-        val doc = Jsoup.parse(html)
+        val endpoints = listOf(
+            "https://html.duckduckgo.com/html/?q=$q" to "a.result__a",
+            "https://lite.duckduckgo.com/lite/?q=$q" to "a.result-link"
+        )
 
-        return doc.select("a.result__a").mapNotNull { a ->
-            val href = a.attr("href").let {
-                when {
-                    it.startsWith("//") -> "https:$it"
-                    it.startsWith("/") -> "https://duckduckgo.com$it"
-                    else -> it
-                }
+        for ((url, selector) in endpoints) {
+            try {
+                val html = get(url, referer = "https://duckduckgo.com/")
+                val doc = Jsoup.parse(html)
+                val urls = doc.select(selector)
+                    .mapNotNull { decodeDuckDuckGoUrl(it.attr("href")) }
+                    .distinct()
+                    .take(limit)
+                if (urls.isNotEmpty()) return urls
+            } catch (_: Exception) {
+                // Coba endpoint berikutnya.
             }
-            val decoded = Uri.parse(href).getQueryParameter("uddg") ?: href
-            decoded.takeIf { it.startsWith("http") }
-        }.distinct().take(limit)
+            delay(1500)
+        }
+        return emptyList()
+    }
+
+    /** Ambil URL asli dari tautan DuckDuckGo (parameter "uddg"). */
+    private fun decodeDuckDuckGoUrl(href: String): String? {
+        if (href.isBlank()) return null
+        val normalized = when {
+            href.startsWith("//") -> "https:$href"
+            href.startsWith("/") -> "https://duckduckgo.com$href"
+            else -> href
+        }
+        val decoded = Uri.parse(normalized).getQueryParameter("uddg") ?: normalized
+        if (!decoded.startsWith("http")) return null
+        if (decoded.contains("duckduckgo.com")) return null
+        return decoded
     }
 
     /** Kata kunci bermakna (>= 4 huruf) untuk mengukur relevansi hasil. */
@@ -159,17 +224,42 @@ object ApiClient {
         }
     }
 
-    private fun get(url: String): String {
-        val request = Request.Builder()
+    private fun postJson(url: String, json: String, bearer: String? = null): String {
+        val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val builder = Request.Builder()
+            .url(url)
+            .post(body)
+            .header("Accept", "application/json")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+            )
+        if (bearer != null) builder.header("Authorization", "Bearer $bearer")
+
+        client.newCall(builder.build()).execute().use { response ->
+            val bodyText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = bodyText.take(300).replace(Regex("\\s+"), " ")
+                throw NetworkException("HTTP ${response.code} untuk $url. $detail")
+            }
+            return bodyText
+        }
+    }
+
+    private fun get(url: String, referer: String? = null): String {
+        val builder = Request.Builder()
             .url(url)
             .header(
                 "User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
                         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
             )
-            .build()
+            .header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        if (referer != null) builder.header("Referer", referer)
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(builder.build()).execute().use { response ->
             val bodyText = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 // Sertakan potongan body supaya error Google (API key/CX/kuota) mudah didiagnosis.

@@ -6,6 +6,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 object Profiles {
     const val AUTO = "Otomatis"
@@ -37,6 +38,40 @@ object DataParser {
     /** Tipe yang jelas bukan tempat usaha; dipakai untuk menyaring ItemList. */
     private val NON_PLACE_TYPES = arrayOf(
         "Article", "NewsArticle", "BlogPosting", "Product", "Recipe", "WebPage"
+    )
+
+    /** Judul bagian pada artikel daftar (mis. "1. Toko Kopi Sian"). */
+    private val LIST_HEADINGS = "h2, h3, h4"
+
+    private val NOISE_HEADINGS = Regex(
+        "^(take a deeper read|related|trending|rekomendasi|more from|curated|" +
+                "baca juga|halaman|advertisement|hi,|ikuti|share|tags?|topik|komentar|" +
+                "berita|ngopi yuk|daftar |tonton|dunia lagi|resep lainnya|artikel lainnya)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Singkatan yang lazim di alamat; titik setelahnya bukan akhir kalimat. */
+    private val ADDRESS_ABBREVIATIONS = setOf(
+        "jl", "no", "lt", "blok", "ruko", "rt", "rw", "kec", "kel", "gedung", "ged",
+        "plat", "perum", "komp", "bar", "tim", "sel", "raya", "kav", "dusun", "ds"
+    )
+
+    /** Kata umum yang bukan penentu topik hasil (lokasi/admin). */
+    private val LOCATION_WORDS = setOf(
+        "surabaya", "jakarta", "bandung", "semarang", "malang", "medan", "makassar",
+        "yogyakarta", "indonesia", "toko", "tempat", "usaha", "daftar", "terdekat",
+        "sekitar", "murah", "bagus", "enak", "terbaik", "kota", "kabupaten", "dan",
+        "yang", "untuk", "dengan", "dari", "paling", "rekomendasi"
+    )
+
+    /** Nama kota yang sering muncul di kata kunci dan alamat. */
+    private val CITY_NAMES = listOf(
+        "surabaya", "jakarta", "bandung", "semarang", "malang", "medan", "makassar",
+        "yogyakarta", "solo", "surakarta", "denpasar", "balikpapan", "samarinda",
+        "pontianak", "manado", "palembang", "pekanbaru", "padang", "lampung",
+        "cirebon", "tasikmalaya", "purwokerto", "jember", "kediri", "madiun",
+        "probolinggo", "pasuruan", "mojokerto", "batu", "sidoarjo", "gresik",
+        "bekasi", "depok", "tangerang", "bogor", "sleman", "bantul", "kudus"
     )
 
     /** Parse satu halaman menjadi 0..n baris. ItemList bisa menghasilkan banyak baris. */
@@ -121,6 +156,12 @@ object DataParser {
         val places = nodes.filter { hasType(it, *PLACE_TYPES) }
             .mapNotNull { toPlace(it, sourceUrl, keyword, profile) }
         if (places.isNotEmpty()) return places.distinctBy { it.title to it.url }
+
+        // Artikel daftar ("5 Kedai Kopi Legendaris...") biasanya tidak punya
+        // JSON-LD LocalBusiness, tetapi tiap toko ditulis sebagai sub-judul
+        // dengan alamat/telepon di paragrafnya. Pecah jadi satu baris per toko.
+        val fromListicle = extractListiclePlaces(doc, sourceUrl, keyword, profile)
+        if (fromListicle.isNotEmpty()) return fromListicle
 
         return listOfNotNull(heuristicPlace(fallback, doc, profile))
     }
@@ -384,6 +425,159 @@ object DataParser {
             keyword = keyword,
             fieldsJson = fields.toString()
         )
+    }
+
+    // ---------------------------------------------------------------- Listicle places
+
+    /**
+     * Artikel daftar seperti "5 Kedai Kopi Legendaris di Surabaya" menulis tiap
+     * toko sebagai sub-judul, dengan alamat (dan kadang telepon) di paragraf
+     * setelahnya. Ubah menjadi satu baris per toko.
+     */
+    private fun extractListiclePlaces(
+        doc: Document,
+        sourceUrl: String,
+        keyword: String,
+        profile: String
+    ): List<CrawledItem> {
+        val out = mutableListOf<CrawledItem>()
+        val seen = mutableSetOf<String>()
+        val topicTokens = keyword.lowercase()
+            .split(Regex("\\s+"))
+            .filter { it.length >= 4 && it !in LOCATION_WORDS }
+
+        for (heading in doc.select(LIST_HEADINGS)) {
+            val rawName = heading.text().replace(Regex("\\s+"), " ").trim()
+            if (rawName.length !in 3..80) continue
+            if (NOISE_HEADINGS.containsMatchIn(rawName)) continue
+
+            val name = rawName
+                .replace(Regex("^\\d{1,2}\\s*[.)]\\s*"), "")
+                .trim()
+                .cleanHtml()
+            if (name.length < 3) continue
+
+            val block = collectBlockText(heading)
+            if (block.isBlank()) continue
+
+            // Untuk kata kunci bertopik (mis. "kopi"), jangan masukkan bagian
+            // artikel yang jelas bukan topik tersebut (mis. daftar restoran lain).
+            if (topicTokens.isNotEmpty()) {
+                val haystack = (name + " " + block.take(300)).lowercase()
+                if (topicTokens.none { haystack.contains(it) }) continue
+            }
+
+            val alamat = extractAddress(block)
+            val telepon = extractPhone(block)
+            if (alamat.isBlank() && telepon.isBlank()) continue
+
+            // Kalau kata kunci menyebut kota, buang toko yang jelas berada di
+            // kota lain (mis. hasil "Warkop Sarkam" beralamat di Jakarta).
+            val requestedCity = CITY_NAMES.firstOrNull { keyword.contains(it, ignoreCase = true) }
+            if (requestedCity != null && alamat.isNotBlank()) {
+                val lowerAddress = alamat.lowercase()
+                val otherCity = CITY_NAMES.firstOrNull {
+                    it != requestedCity && lowerAddress.contains(it)
+                }
+                if (otherCity != null && !lowerAddress.contains(requestedCity)) continue
+            }
+
+            val key = name.lowercase() + "|" + alamat.lowercase()
+            if (!seen.add(key)) continue
+
+            val fields = JSONObject()
+                .putIf("alamat", alamat)
+                .putIf("telepon", telepon)
+
+            out.add(
+                CrawledItem(
+                    profile = profile,
+                    type = "LocalBusiness",
+                    title = name,
+                    summary = alamat,
+                    content = block.take(1200),
+                    url = sourceUrl,
+                    keyword = keyword,
+                    fieldsJson = fields.toString()
+                )
+            )
+            if (out.size >= 30) break
+        }
+        return out
+    }
+
+    /** Ambil teks elemen setelah heading sampai heading berikutnya. */
+    private fun collectBlockText(heading: Element): String {
+        val sb = StringBuilder()
+        var sibling = heading.nextElementSibling()
+        while (sibling != null) {
+            val tag = sibling.tagName().lowercase()
+            if (tag == "h2" || tag == "h3" || tag == "h4") break
+            sb.append(' ').append(sibling.text())
+            if (sb.length > 3000) break
+            sibling = sibling.nextElementSibling()
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun extractAddress(block: String): String {
+        val text = cutRelatedLinks(block)
+        val patterns = listOf(
+            Regex("(?i)(?:alamat|lokasi|address)\\s*[:\\-]\\s*(.{10,220})"),
+            Regex("(?i)(?:^|\\s)((?:jl\\.?|jalan)\\s+.{5,200})")
+        )
+        for (pattern in patterns) {
+            val match = pattern.find(text) ?: continue
+            val address = trimAddress(match.groupValues[1])
+            if (address.length >= 10) return address
+        }
+        return ""
+    }
+
+    private fun extractPhone(block: String): String {
+        Regex("(?:\\+62|62|0)[\\s-]?8[1-9][0-9\\s-]{6,13}")
+            .find(block)?.let { return it.value.replace(Regex("[\\s-]+"), " ").trim() }
+        Regex("\\(?0?31\\)?[\\s-]?[0-9]{3,4}[\\s-]?[0-9]{3,4}")
+            .find(block)?.let { return it.value.trim() }
+        return ""
+    }
+
+    /** Buang bagian "Baca juga: ..." agar alamat dari tautan terkait tidak ikut. */
+    private fun cutRelatedLinks(text: String): String {
+        val match = Regex("(?i)\\b(?:baca|simak|lihat)\\s+juga\\s*:?").find(text)
+            ?: return text
+        return text.substring(0, match.range.first)
+    }
+
+    private fun trimAddress(raw: String): String {
+        var text = raw.replace(Regex("\\s+"), " ").trim()
+
+        // Potong sebelum info yang bukan bagian alamat.
+        val stop = Regex(
+            "(?i)(?:\\s|^)(buka|jam|harga|telepon|telp|wa|whatsapp|instagram|" +
+                    "website|phone|tel|rp|menu|minuman|makanan|fasilitas|jika|" +
+                    "beralamatkan|terletak|tempat|ini|yang|sudah|merupakan|" +
+                    "menawarkan|punya|berdiri|jangan|biar|dari)\\b"
+        ).find(text, startIndex = 8)
+        if (stop != null) text = text.substring(0, stop.range.first)
+
+        // Potong di akhir kalimat, kecuali titik pada singkatan (Jl., No., dst).
+        val boundary = Regex("\\.(?=\\s*[A-Z])")
+        var from = 0
+        while (true) {
+            val match = boundary.find(text, from) ?: break
+            val before = text.substring(0, match.range.first).trim()
+            val lastWord = before.substringAfterLast(' ').trim()
+                .lowercase()
+                .trimEnd('.', ',')
+            if (lastWord !in ADDRESS_ABBREVIATIONS) {
+                text = before
+                break
+            }
+            from = match.range.last + 1
+        }
+
+        return text.trim().trimEnd(',', ';', ':', '-', '.').trim()
     }
 
     // ---------------------------------------------------------------- Fallback

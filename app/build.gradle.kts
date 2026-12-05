@@ -45,6 +45,12 @@ android {
             "String", "SEARCH_ENGINE_ID",
             "\"${searchProps.getProperty("SEARCH_ENGINE_ID", "ISI_CX_ANDA")}\""
         )
+        // Tavily (https://tavily.com) — opsional, free tier 1.000 kredit/bulan.
+        // Kalau kosong, aplikasi memakai DuckDuckGo/Bing seperti biasa.
+        buildConfigField(
+            "String", "TAVILY_API_KEY",
+            "\"${searchProps.getProperty("TAVILY_API_KEY", "ISI_TAVILY_KEY")}\""
+        )
 
         // Repo GitHub tempat APK release di-publish. Sesuaikan kalau nama repo berbeda.
         buildConfigField("String", "UPDATE_REPO", "\"aksarapenuhmakna-sudo/autocrawler\"")

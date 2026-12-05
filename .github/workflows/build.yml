@@ -50,11 +50,13 @@ jobs:
         env:
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
           SEARCH_ENGINE_ID: ${{ secrets.SEARCH_ENGINE_ID }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: |
           {
             echo "sdk.dir=$ANDROID_HOME"
             echo "SEARCH_API_KEY=$SEARCH_API_KEY"
             echo "SEARCH_ENGINE_ID=$SEARCH_ENGINE_ID"
+            echo "TAVILY_API_KEY=$TAVILY_API_KEY"
           } > local.properties
 
       - name: Build APK debug
