@@ -82,12 +82,19 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val urls = ApiClient.search(keyword, limit)
+                val outcome = ApiClient.search(keyword, limit)
+                val urls = outcome.urls
                 if (urls.isEmpty()) {
                     withContext(Dispatchers.Main) {
-                        binding.textStatus.text = "Tidak ada hasil untuk '$keyword'."
+                        binding.textStatus.text =
+                            "Tidak ada hasil untuk '$keyword' (${outcome.source})."
                     }
                     return@launch
+                }
+
+                withContext(Dispatchers.Main) {
+                    binding.textStatus.text =
+                        "Mencari '$keyword' ($profile) via ${outcome.source}…"
                 }
 
                 val found = mutableListOf<CrawledItem>()
@@ -110,7 +117,13 @@ class MainActivity : AppCompatActivity() {
 
                 withContext(Dispatchers.Main) {
                     binding.textStatus.text =
-                        "Selesai: ${found.size} $unit berhasil diekstrak dari ${urls.size} URL."
+                        if (found.isEmpty()) {
+                            "Selesai: tidak ada data yang cocok dari ${urls.size} URL " +
+                                    "(${outcome.source})."
+                        } else {
+                            "Selesai: ${found.size} $unit berhasil diekstrak dari " +
+                                    "${urls.size} URL (${outcome.source})."
+                        }
                     toast("Berhasil ${found.size} $unit")
                 }
             } catch (e: Exception) {

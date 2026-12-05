@@ -34,6 +34,11 @@ object DataParser {
     private val ARTICLE_TYPES = arrayOf("Article", "NewsArticle", "BlogPosting")
     private val PRODUCT_TYPES = arrayOf("Product")
 
+    /** Tipe yang jelas bukan tempat usaha; dipakai untuk menyaring ItemList. */
+    private val NON_PLACE_TYPES = arrayOf(
+        "Article", "NewsArticle", "BlogPosting", "Product", "Recipe", "WebPage"
+    )
+
     /** Parse satu halaman menjadi 0..n baris. ItemList bisa menghasilkan banyak baris. */
     fun parse(
         html: String,
@@ -117,7 +122,7 @@ object DataParser {
             .mapNotNull { toPlace(it, sourceUrl, keyword, profile) }
         if (places.isNotEmpty()) return places.distinctBy { it.title to it.url }
 
-        return listOf(heuristicPlace(fallback, doc, profile))
+        return listOfNotNull(heuristicPlace(fallback, doc, profile))
     }
 
     // ---------------------------------------------------------------- JSON-LD
@@ -183,6 +188,9 @@ object DataParser {
                 else -> null
             }
             if (item is JSONObject) {
+                // ItemList sering berisi artikel, bukan tempat. Lewati tipe non-tempat
+                // supaya tidak muncul baris "LocalBusiness" palsu.
+                if (hasType(item, *NON_PLACE_TYPES) && !hasType(item, *PLACE_TYPES)) continue
                 toPlace(item, sourceUrl, keyword, profile)?.let { result.add(it) }
             }
         }
@@ -408,7 +416,7 @@ object DataParser {
         fallback: CrawledItem,
         doc: Document,
         profile: String
-    ): CrawledItem {
+    ): CrawledItem? {
         val fullText = doc.body().text()
         val telepon = Regex("""(?:\+?62|0)[0-9\s\-()]{8,18}""")
             .find(fullText)?.value?.trim().orEmpty()
@@ -417,6 +425,11 @@ object DataParser {
             .firstOrNull {
                 it.length in 10..200 && Regex("""(?i)\b(jl\.?|jalan)\b""").containsMatchIn(it)
             }.orEmpty()
+
+        // Tanpa alamat maupun telepon, halaman ini bukan data tempat usaha.
+        // Dulu hasilnya tetap dipaksa menjadi LocalBusiness sehingga muncul
+        // baris sampah (mis. halaman bantuan YouTube).
+        if (alamat.isBlank() && telepon.isBlank()) return null
 
         val base = runCatching { JSONObject(fallback.fieldsJson) }.getOrDefault(JSONObject())
         val fields = base
