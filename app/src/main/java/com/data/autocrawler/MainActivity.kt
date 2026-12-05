@@ -2,11 +2,18 @@ package com.data.autocrawler
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.util.Log
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -57,34 +64,75 @@ class MainActivity : AppCompatActivity() {
                 binding.textResults.text = if (shown.isEmpty()) {
                     getString(R.string.result_empty)
                 } else {
-                    shown.mapIndexed { index, item -> formatItem(index + 1, item) }
-                        .joinToString("\n\n")
+                    val builder = SpannableStringBuilder()
+                    shown.forEachIndexed { index, item ->
+                        if (index > 0) builder.append("\n\n")
+                        appendItem(builder, index + 1, item)
+                    }
+                    builder
                 }
+                binding.textResults.movementMethod = LinkMovementMethod.getInstance()
             }
         }
     }
 
-    /** Format ringkas: nomor, nama, telepon, dan alamat — tanpa ringkasan/URL. */
-    private fun formatItem(number: Int, item: CrawledItem): String {
+    /**
+     * Format ringkas: nomor, nama, telepon, alamat, lalu akun sosial.
+     * Handle IG/FB/TikTok diberi span agar bisa diklik dan membuka aplikasinya.
+     */
+    private fun appendItem(builder: SpannableStringBuilder, number: Int, item: CrawledItem) {
         val fields = runCatching { JSONObject(item.fieldsJson) }.getOrDefault(JSONObject())
         val phone = fields.optString("telepon").trim()
             .ifBlank { fields.optString("telephone").trim() }
         val address = fields.optString("alamat").trim()
             .ifBlank { fields.optString("address").trim() }
 
-        if (phone.isBlank() && address.isBlank()) {
+        builder.append("$number. ${item.title}")
+        if (phone.isNotBlank()) builder.append(", $phone")
+        if (address.isNotBlank()) builder.append(", Alamat: $address")
+
+        val socials = listOf(
+            Triple("IG", fields.optString("instagram"), "https://instagram.com/"),
+            Triple("FB", fields.optString("facebook"), "https://facebook.com/"),
+            Triple("TikTok", fields.optString("tiktok"), "https://tiktok.com/@")
+        )
+        var socialCount = 0
+        for ((label, raw, prefix) in socials) {
+            val handle = raw.trim().removePrefix("@").trim()
+            if (handle.isBlank()) continue
+            builder.append(", $label : ")
+            val start = builder.length
+            builder.append(handle)
+            builder.setSpan(
+                SocialSpan(prefix + handle),
+                start,
+                builder.length,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            socialCount++
+        }
+
+        if (phone.isBlank() && address.isBlank() && socialCount == 0) {
             val summary = item.summary.take(120).ifBlank { item.content.take(120) }
-            return if (summary.isBlank()) {
-                "$number. ${item.title}"
-            } else {
-                "$number. ${item.title}\n   $summary"
+            if (summary.isNotBlank()) builder.append("\n   $summary")
+        }
+    }
+
+    /** Span yang membuka tautan sosial saat diketuk. */
+    private inner class SocialSpan(private val url: String) : ClickableSpan() {
+        override fun onClick(widget: View) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Exception) {
+                toast("Tidak ada aplikasi untuk membuka $url")
             }
         }
 
-        val detail = mutableListOf(item.title)
-        if (phone.isNotBlank()) detail.add(phone)
-        if (address.isNotBlank()) detail.add("Alamat: $address")
-        return "$number. ${detail.joinToString(", ")}"
+        override fun updateDrawState(ds: TextPaint) {
+            super.updateDrawState(ds)
+            ds.color = Color.parseColor("#1565C0")
+            ds.isUnderlineText = true
+        }
     }
 
     /** Skor kelengkapan data; dipakai saat nama toko yang sama muncul beberapa kali. */
@@ -96,6 +144,8 @@ class MainActivity : AppCompatActivity() {
             .ifBlank { fields.optString("address").trim() }
         var score = address.length.coerceAtMost(120)
         if (phone.isNotBlank()) score += 500
+        score += listOf("instagram", "facebook", "tiktok")
+            .count { fields.optString(it).isNotBlank() } * 200
         return score
     }
 

@@ -10,10 +10,11 @@ Package: `com.data.autocrawler`
 - Pencarian memakai **Tavily Search API** bila `TAVILY_API_KEY` diisi (free tier 1.000 kredit/bulan), lalu **Google Custom Search JSON API**, lalu **DuckDuckGo HTML/Lite**.
 - **Fallback otomatis** ke DuckDuckGo, lalu Bing HTML, jika mesin sebelumnya menolak (403/400/202) atau kredensial belum diisi. DuckDuckGo dicoba lewat dua endpoint (html + lite) karena salah satunya kadang membalas halaman tantangan. Hasil Bing disaring berdasarkan kata kunci karena tanpa cookie Bing sering mengembalikan hasil yang tidak relevan.
 - Untuk artikel daftar (mis. "5 Kedai Kopi Legendaris di Surabaya"), tiap toko dipecah menjadi **satu baris**: nomor, nama, telepon (bila ada), dan alamat. Duplikat antar-artikel digabung dengan memilih data terlengkap, dan toko yang jelas berada di kota lain disaring.
-- Tampilan hasil dibuat ringkas seperti daftar belanja: `1. Nama Toko, +62..., Alamat: ...` (tanpa ringkasan/URL).
+- Tampilan hasil dibuat ringkas seperti daftar belanja: `1. Nama Toko, +62..., Alamat: ..., IG : nama` (tanpa ringkasan/URL).
+- Akun **Instagram / Facebook / TikTok** diambil dari JSON-LD `sameAs` atau tautan/teks di halaman toko (kredit foto diabaikan). Handle tampil biru di akhir baris dan bisa diketuk untuk membuka aplikasi atau situsnya; kolomnya juga ikut terekspor ke XLSX.
 - Ekstrak JSON-LD `schema.org` apa saja:
   - Resep → `Recipe` (Bahan, Langkah, Waktu, Porsi).
-  - Tempat usaha → `LocalBusiness` / `CafeOrCoffeeShop` / `Restaurant` / `Store` (Alamat, Telepon, Jam, Rating, Harga, Koordinat).
+  - Tempat usaha → `LocalBusiness` / `CafeOrCoffeeShop` / `Restaurant` / `Store` (Alamat, Telepon, Jam, Rating, Harga, Koordinat, akun Instagram/Facebook/TikTok).
   - Artikel → `Article` / `NewsArticle` / `BlogPosting` (Penulis, Tanggal).
   - Produk → `Product` (Merek, Harga, SKU).
   - `ItemList` → dipecah jadi satu baris per entri (misalnya artikel “10 coffee shop di Surabaya”).

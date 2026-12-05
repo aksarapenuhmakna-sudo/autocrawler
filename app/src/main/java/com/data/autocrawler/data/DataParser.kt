@@ -74,6 +74,35 @@ object DataParser {
         "bekasi", "depok", "tangerang", "bogor", "sleman", "bantul", "kudus"
     )
 
+    /** Pola tautan sosial; grup pertama adalah nama akun. */
+    private val SOCIAL_LINK_PATTERNS = linkedMapOf(
+        "instagram" to Regex("(?i)^https?://(?:www\\.)?instagram\\.com/([A-Za-z0-9._]{2,40})"),
+        "facebook" to Regex("(?i)^https?://(?:www\\.|m\\.)?facebook\\.com/([A-Za-z0-9._-]{2,60})"),
+        "tiktok" to Regex("(?i)^https?://(?:www\\.)?tiktok\\.com/@([A-Za-z0-9._]{2,40})")
+    )
+
+    /** Pola teks "IG : nama", "Facebook: nama", "TikTok @nama". */
+    private val SOCIAL_TEXT_PATTERNS = linkedMapOf(
+        "instagram" to Regex("(?i)\\b(?:IG|Instagram)\\s*[:@]\\s*@?([A-Za-z0-9._]{3,40})"),
+        "facebook" to Regex("(?i)\\b(?:FB|Facebook)\\s*[:@]\\s*@?([A-Za-z0-9._-]{3,60})"),
+        "tiktok" to Regex("(?i)\\bTikTok\\s*[:@]\\s*@?([A-Za-z0-9._]{3,40})")
+    )
+
+    /** Path sosial yang bukan nama akun. */
+    private val SOCIAL_RESERVED = setOf(
+        "p", "reel", "reels", "explore", "accounts", "stories", "tv", "about",
+        "sharer", "share", "dialog", "plugins", "login", "help", "groups",
+        "events", "watch", "photo", "permalink", "hashtag", "search",
+        "video", "discover", "tag", "music", "live"
+    )
+
+    /** Kredit foto/documentation, bukan akun resmi toko. */
+    private val CREDIT_CONTEXT = Regex("(?i)\\b(foto|dok\\.?|ilustrasi|sumber|credit)\\s*:")
+    private val CREDIT_HANDLE = Regex(
+        "(?i)(?:foto|dok\\.?|ilustrasi|sumber|credit)\\s*:\\s*" +
+                "(?:instagram|ig|facebook|fb|tiktok)\\s*@?[A-Za-z0-9._-]+"
+    )
+
     /** Parse satu halaman menjadi 0..n baris. ItemList bisa menghasilkan banyak baris. */
     fun parse(
         html: String,
@@ -269,6 +298,7 @@ object DataParser {
             .putIf("ulasan", ulasan)
             .putIf("harga", harga)
             .putIf("koordinat", koordinat)
+        socialsFromNode(node).forEach { (key, handle) -> fields.putIf(key, handle) }
 
         return CrawledItem(
             profile = profile,
@@ -457,8 +487,10 @@ object DataParser {
                 .cleanHtml()
             if (name.length < 3) continue
 
-            val block = collectBlockText(heading)
+            val socials = linkedMapOf<String, String>()
+            val block = collectBlockText(heading, socials)
             if (block.isBlank()) continue
+            collectSocialsFromText(block, socials)
 
             // Untuk kata kunci bertopik (mis. "kopi"), jangan masukkan bagian
             // artikel yang jelas bukan topik tersebut (mis. daftar restoran lain).
@@ -488,6 +520,7 @@ object DataParser {
             val fields = JSONObject()
                 .putIf("alamat", alamat)
                 .putIf("telepon", telepon)
+            socials.forEach { (key, handle) -> fields.putIf(key, handle) }
 
             out.add(
                 CrawledItem(
@@ -507,17 +540,103 @@ object DataParser {
     }
 
     /** Ambil teks elemen setelah heading sampai heading berikutnya. */
-    private fun collectBlockText(heading: Element): String {
+    private fun collectBlockText(
+        heading: Element,
+        socials: MutableMap<String, String> = mutableMapOf()
+    ): String {
         val sb = StringBuilder()
         var sibling = heading.nextElementSibling()
         while (sibling != null) {
             val tag = sibling.tagName().lowercase()
             if (tag == "h2" || tag == "h3" || tag == "h4") break
             sb.append(' ').append(sibling.text())
+            collectSocialsFromElement(sibling, socials)
             if (sb.length > 3000) break
             sibling = sibling.nextElementSibling()
         }
         return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    /** Ambil akun sosial dari semua tautan di dalam sebuah elemen. */
+    private fun collectSocialsFromElement(
+        element: Element,
+        socials: MutableMap<String, String>
+    ) {
+        if (element.tagName().equals("figure", ignoreCase = true) ||
+            element.tagName().equals("figcaption", ignoreCase = true)
+        ) {
+            return
+        }
+
+        if (element.tagName().equals("a", ignoreCase = true)) {
+            addSocialUrl(element.attr("abs:href").ifBlank { element.attr("href") }, socials)
+        }
+        element.select("a[href]").forEach { link ->
+            // Tautan di dalam caption biasanya kredit fotografer, bukan akun toko.
+            val inCaption = link.parents().any {
+                it.tagName().equals("figure", ignoreCase = true) ||
+                        it.tagName().equals("figcaption", ignoreCase = true)
+            }
+            if (inCaption) return@forEach
+
+            val context = link.parent()?.text().orEmpty().take(60)
+            if (CREDIT_CONTEXT.containsMatchIn(context)) return@forEach
+
+            addSocialUrl(link.attr("abs:href").ifBlank { link.attr("href") }, socials)
+        }
+    }
+
+    /** Ambil akun sosial dari teks seperti "IG : nama" atau "Facebook: nama". */
+    private fun collectSocialsFromText(text: String, socials: MutableMap<String, String>) {
+        // Buang "Foto: Instagram @fotografer" sebelum mencari akun toko.
+        val cleaned = text.replace(CREDIT_HANDLE, " ")
+        for ((key, pattern) in SOCIAL_TEXT_PATTERNS) {
+            if (socials.containsKey(key)) continue
+            val match = pattern.find(cleaned) ?: continue
+            val handle = cleanSocialHandle(match.groupValues[1])
+            if (handle.isNotBlank()) socials[key] = handle
+        }
+    }
+
+    /** Cocokkan URL Instagram/Facebook/TikTok dan simpan nama akunnya. */
+    private fun addSocialUrl(url: String, socials: MutableMap<String, String>) {
+        if (url.isBlank()) return
+        for ((key, pattern) in SOCIAL_LINK_PATTERNS) {
+            if (socials.containsKey(key)) continue
+            val match = pattern.find(url) ?: continue
+            val handle = cleanSocialHandle(match.groupValues[1])
+            if (handle.isNotBlank()) socials[key] = handle
+        }
+    }
+
+    /** Normalisasi nama akun; buang path umum dan nilai yang bukan akun. */
+    private fun cleanSocialHandle(raw: String): String {
+        val handle = raw.trim()
+            .trimStart('@')
+            .trimEnd('.', ',', ')', ']', ';', ':', '/')
+        if (handle.length < 3) return ""
+        val lower = handle.lowercase()
+        if (lower in SOCIAL_RESERVED) return ""
+        if (lower.startsWith("http") || lower.contains("instagram") ||
+            lower.contains("facebook") || lower.contains("tiktok")
+        ) {
+            return ""
+        }
+        if (!handle.matches(Regex("[A-Za-z0-9._-]+"))) return ""
+        return handle
+    }
+
+    /** Ambil akun sosial dari properti JSON-LD "sameAs" / URL profil. */
+    private fun socialsFromNode(node: JSONObject): Map<String, String> {
+        val socials = linkedMapOf<String, String>()
+        when (val sameAs = node.opt("sameAs")) {
+            is JSONArray -> (0 until sameAs.length()).forEach {
+                addSocialUrl(text(sameAs.opt(it)), socials)
+            }
+            is String -> addSocialUrl(sameAs, socials)
+        }
+        addSocialUrl(optText(node, "url"), socials)
+        return socials
     }
 
     private fun extractAddress(block: String): String {
@@ -577,7 +696,40 @@ object DataParser {
             from = match.range.last + 1
         }
 
-        return text.trim().trimEnd(',', ';', ':', '-', '.').trim()
+        // Buang potongan alamat yang berhenti di tengah jalan, mis. "... , Jln"
+        // atau "... , Jl. Mayjend". Lebih baik alamat lebih singkat daripada
+        // menggantung tanpa nama jalan.
+        val dangling = listOf(
+            Regex(
+                "(?i)(?:^|,)\\s*(?:jl\\.?|jln\\.?|jalan|gang|gg\\.?|nomor|no\\.?|" +
+                        "kav\\.?|blok|rt|rw|kel\\.?|kec\\.?)\\s*$"
+            ),
+            Regex(
+                "(?i),\\s*(?:jl\\.?|jln\\.?|jalan|gang|gg\\.?)\\s+" +
+                        "[A-Za-z]{1,20}(?:\\s+[A-Za-z]{1,20})?\\s*$"
+            )
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (pattern in dangling) {
+                val match = pattern.find(text) ?: continue
+                text = text.substring(0, match.range.first)
+                    .trim()
+                    .trimEnd(',', ';', ':', '-')
+                    .trim()
+                changed = true
+            }
+        }
+
+        // Fragmen singkat di ujung (mis. "... Nomor 81, DR") biasanya sisa
+        // singkatan yang terpotong, bukan bagian alamat yang utuh.
+        text = text.replace(Regex("(?i),\\s*[A-Z]{1,3}\\s*$"), "")
+            .trim()
+            .trimEnd(',', ';', ':', '-', '.')
+            .trim()
+
+        return text
     }
 
     // ---------------------------------------------------------------- Fallback
